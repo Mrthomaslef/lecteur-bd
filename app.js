@@ -930,7 +930,7 @@ $('connectBtn').onclick = connectAndSync;
 history.replaceState({ v: 'home' }, '');
 await refreshCachedIds();
 render();
-if (library && token()) sync({ silent: true });
+if (token()) sync({ silent: true });
 else if (library && ls.get('authed')) banner('Connecte-toi pour actualiser la bibliothèque', 'Connexion', () => connectAndSync());
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.__lbd = { R, parseAlbum, get library() { return library; } }; // debug
