@@ -1,5 +1,6 @@
 /* Lecteur BD — lecture de BD (PDF / CBZ) depuis Google Drive, pensé pour le téléphone. */
 import * as pdfjsLib from './vendor/pdf.min.mjs';
+import { detectPanels } from './panels.js?v=3';
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('./vendor/pdf.worker.min.mjs', import.meta.url).href;
 
 const DEFAULTS = {
@@ -443,6 +444,7 @@ async function openDoc(blob, kind) {
 const R = {
   doc: null, id: null, album: null, series: null, i: 0, fit: ls.get('fit', 'page'),
   cache: new Map(), // i -> {el, scale, w, h} (w,h = taille native de la page)
+  panels: new Map(), pi: 0, free: false,
   slots: [], z: 1, x: 0, y: 0, base: 1, W: 0, H: 0, token: 0, uiTimer: 0,
 };
 const reader = $('reader'), track = $('track');
@@ -502,6 +504,7 @@ async function openAlbum(id, { push = true, local } = {}) {
     R.doc = doc;
     const saved = progress[id];
     R.i = saved && saved.p < doc.num - 1 ? saved.p : 0;
+    R.panels.clear(); R.pi = 0; R.free = false;
     $('slider').max = doc.num;
     await showPage(R.i);
     setLoader(false);
@@ -531,6 +534,7 @@ function clearReader() {
   R.cache.forEach((c) => { if (c.el.tagName === 'CANVAS') { c.el.width = c.el.height = 0; } });
   R.cache.clear();
   R.slots.forEach((s) => (s.innerHTML = ''));
+  $('mask').classList.add('hidden');
   if (R.doc) { R.doc.destroy(); R.doc = null; }
 }
 function closeReader(noHistory) {
@@ -543,9 +547,10 @@ function closeReader(noHistory) {
 }
 
 function measure() { R.W = window.innerWidth; R.H = window.innerHeight; }
-const fitKey = () => (window.innerWidth > window.innerHeight ? 'fit_l' : 'fit_p');
-const curFit = () => ls.get(fitKey(), fitKey() === 'fit_l' ? 'width' : 'page');
-function baseScale(sz) { R.fit = curFit(); return R.fit === 'width' ? R.W / sz.w : Math.min(R.W / sz.w, R.H / sz.h); }
+// modes de lecture : 'case' (case par case, défaut), 'page' (page entière), 'width' (largeur)
+const MODES = { case: 'Case par case', page: 'Page entière', width: 'Largeur' };
+R.mode = ls.get('mode', 'case');
+function baseScale(sz) { R.fit = R.mode === 'width' ? 'width' : 'page'; return R.fit === 'width' ? R.W / sz.w : Math.min(R.W / sz.w, R.H / sz.h); }
 
 async function getPage(i, wantPx) {
   let c = R.cache.get(i);
@@ -594,6 +599,7 @@ async function showPage(i) {
   track.style.transition = 'none';
   track.style.transform = 'translateX(0)';
   await fillSlot(1, R.i, true);
+  applyCase(false);
   fillSlot(0, R.i - 1, false);
   fillSlot(2, R.i + 1, false);
   // libère les pages éloignées
@@ -605,7 +611,9 @@ async function showPage(i) {
 function updateHud() {
   $('slider').value = R.i + 1;
   $('pageNum').textContent = `${R.i + 1} / ${R.doc.num}`;
-  $('fitLabel').textContent = R.fit === 'width' ? 'Largeur' : 'Page entière';
+  const ps = R.mode === 'case' ? R.panels.get(R.i) : null;
+  $('pageNum').textContent = `${R.i + 1} / ${R.doc.num}` + (ps?.length && R.pi >= 0 && !R.free ? ` · case ${Math.min(R.pi, ps.length - 1) + 1}/${ps.length}` : '');
+  $('fitLabel').textContent = MODES[R.mode];
 }
 function nextAlbum() {
   if (!R.series) return null;
@@ -644,6 +652,7 @@ function turn(dir) {
     track.style.transition = 'none';
     track.style.transform = 'translateX(0)';
     R.i = target;
+    if (R.mode === 'case') { R.pi = dir > 0 ? 0 : -2; R.free = false; }
     const cur = R.cache.get(R.i);
     if (cur) placeInSlot(R.slots[1], cur, true);
     animating = false;
@@ -698,6 +707,92 @@ function zoomAt(px, py, z, anim) {
 }
 const pannable = () => R.cw * R.base * R.z > R.W + 1 || R.ch * R.base * R.z > R.H + 1;
 
+/* ---- lecture case par case ---- */
+const mask = $('mask');
+function getPanels(i) {
+  if (R.panels.has(i)) return R.panels.get(i);
+  const c = R.cache.get(i);
+  if (!c) return [];
+  let ps = [];
+  try { ps = detectPanels(c.el); } catch (e) { console.warn(e); }
+  if (ps.length < 2) ps = []; // couverture, pleine page : on lit la page entière
+  // une zone trop grande pour être lisible à l'écran est découpée en 2-3 vues successives
+  const b = Math.min(R.W / c.w, R.H / c.h);
+  const views = [];
+  for (const p of ps) {
+    const pw = p.w * c.w * b, ph = p.h * c.h * b;
+    // zone haute et large = probablement plusieurs bandes collées → une vue par bande
+    const rows = p.h > 0.36 && p.w > 0.55 ? Math.min(3, Math.round(p.h / 0.26)) : 1;
+    const z1 = Math.min((R.W - 12) / pw, (R.H - 24) / (ph / rows));
+    const cols = z1 < 1.45 ? Math.min(3, Math.ceil(1.7 / z1)) : 1;
+    if (rows * cols < 2) { views.push(p); continue; }
+    const ov = 0.03, ch = p.h / rows, cw = p.w / cols;
+    for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++) {
+      const y0 = Math.max(p.y, p.y + r * ch - ov * p.h), y1 = Math.min(p.y + p.h, p.y + (r + 1) * ch + ov * p.h);
+      const x0 = Math.max(p.x, p.x + q * cw - ov * p.w), x1 = Math.min(p.x + p.w, p.x + (q + 1) * cw + ov * p.w);
+      views.push({ x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+    }
+  }
+  ps = views;
+  R.panels.set(i, ps);
+  return ps;
+}
+const caseOn = () => R.mode === 'case' && !R.free && getPanels(R.i).length > 0;
+function hideMask() { mask.classList.add('hidden'); }
+function goPanel(k, anim) {
+  const ps = getPanels(R.i);
+  if (!ps.length || !R.pg) return;
+  R.pi = k = Math.max(0, Math.min(ps.length - 1, k));
+  const p = ps[k];
+  const bw = R.cw * R.base, bh = R.ch * R.base;
+  const pad = 0.003;
+  const px = (p.x - pad) * bw, py = (p.y - pad) * bh, pw = (p.w + 2 * pad) * bw, ph = (p.h + 2 * pad) * bh;
+  const top = R.W > R.H ? 8 : 12;
+  const z = Math.max(1, Math.min(5, Math.min((R.W - 12) / pw, (R.H - 2 * top) / ph)));
+  R.z = z;
+  R.x = R.W / 2 - (px + pw / 2) * z;
+  R.y = R.H / 2 - (py + ph / 2) * z;
+  const dur = anim ? '.38s' : '0s';
+  R.pg.style.transition = anim ? `transform ${dur} cubic-bezier(.3,.7,.2,1)` : 'none';
+  R.pg.style.transform = `translate(${R.x}px, ${R.y}px) scale(${R.z})`;
+  mask.style.transition = anim ? `all ${dur} cubic-bezier(.3,.7,.2,1)` : 'none';
+  Object.assign(mask.style, { left: R.x + px * z + 'px', top: R.y + py * z + 'px', width: pw * z + 'px', height: ph * z + 'px' });
+  mask.classList.remove('hidden');
+  sharpen();
+  updateHud();
+}
+function pageOverview(anim) {
+  hideMask();
+  R.z = 1; clampXY(); applyXf(anim);
+}
+function applyCase(anim) {
+  if (R.mode !== 'case' || R.free) { hideMask(); return; }
+  const ps = getPanels(R.i);
+  if (!ps.length) { pageOverview(anim); updateHud(); return; }
+  goPanel(R.pi === -2 ? ps.length - 1 : R.pi, anim);
+}
+async function next(dir) {
+  if (!R.doc || animating) return;
+  if (R.mode !== 'case') return turn(dir);
+  if (R.free) { R.free = false; }
+  const ps = getPanels(R.i);
+  const n = R.pi + dir;
+  if (ps.length && n >= 0 && n < ps.length) { vibrate(4); return goPanel(n, true); }
+  // changement de page : fondu rapide puis 1re (ou dernière) case de la page
+  const target = R.i + dir;
+  if (target >= R.doc.num) return showEnd();
+  if (target < 0) { toast('Première page'); return applyCase(true); }
+  animating = true;
+  vibrate(6);
+  stage.style.transition = 'opacity .12s'; stage.style.opacity = '0';
+  await new Promise((r) => setTimeout(r, 120));
+  R.pi = dir > 0 ? 0 : -2;
+  try { await showPage(target); } finally {
+    stage.style.opacity = '1';
+    animating = false;
+  }
+}
+
 /* ---- gestes ---- */
 const pts = new Map();
 let g = null; // état du geste
@@ -712,6 +807,7 @@ stage.addEventListener('pointerdown', (e) => {
     g = { mode: null, sx: e.clientX, sy: e.clientY, x0: R.x, y0: R.y, t: performance.now(), lx: e.clientX, lt: performance.now(), vx: 0, over: 0, moved: false };
   } else if (pts.size === 2) {
     const [a, b] = [...pts.values()];
+    if (R.mode === 'case' && !R.free) { R.free = true; hideMask(); mask.style.transform = ''; }
     g = { mode: 'pinch', d0: Math.hypot(a.x - b.x, a.y - b.y), z0: R.z, x0: R.x, y0: R.y, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, moved: true };
     snapBack();
   }
@@ -733,12 +829,18 @@ stage.addEventListener('pointermove', (e) => {
   if (!g.mode) {
     if (Math.hypot(dx, dy) < 8) return;
     g.moved = true;
-    if (pannable() && (R.z > 1.01 || Math.abs(dy) > Math.abs(dx))) g.mode = 'pan';
+    if (caseOn()) g.mode = 'cswipe';
+    else if (pannable() && (R.z > 1.01 || Math.abs(dy) > Math.abs(dx))) g.mode = 'pan';
     else g.mode = Math.abs(dx) > Math.abs(dy) ? 'swipe' : 'pan';
   }
   const now = performance.now();
   g.vx = (e.clientX - g.lx) / Math.max(1, now - g.lt); g.lx = e.clientX; g.lt = now;
-  if (g.mode === 'swipe') {
+  if (g.mode === 'cswipe') {
+    R.pg.style.transition = 'none';
+    R.pg.style.transform = `translate(${R.x + dx * 0.35}px, ${R.y}px) scale(${R.z})`;
+    mask.style.transition = 'none';
+    mask.style.transform = `translateX(${dx * 0.35}px)`;
+  } else if (g.mode === 'swipe') {
     let d = dx;
     if ((R.i === 0 && d > 0)) d *= 0.35;
     track.style.transition = 'none';
@@ -769,6 +871,14 @@ function endPointer(e) {
   }
   if (pts.size) return;
   const st = g; g = null;
+  if (st.mode === 'cswipe') {
+    const dx = e.clientX - st.sx;
+    mask.style.transform = '';
+    if (dx < -45 || st.vx < -0.4) next(1);
+    else if (dx > 45 || st.vx > 0.4) next(-1);
+    else goPanel(R.pi, true);
+    return;
+  }
   if (st.mode === 'swipe') {
     const dx = e.clientX - st.sx;
     if (dx < -R.W * 0.18 || st.vx < -0.45) turn(1);
@@ -792,12 +902,17 @@ function onTap(x, y) {
   clearTimeout(tapTimer);
   if (dbl) {
     lastTap.t = 0;
+    if (R.mode === 'case' && getPanels(R.i).length) {
+      // double-tap : vue de la page entière ↔ retour à la case
+      if (R.free) { R.free = false; goPanel(R.pi, true); } else { R.free = true; pageOverview(true); updateHud(); }
+      return;
+    }
     if (R.z > 1.05) { R.z = 1; clampXY(); applyXf(true); }
     else zoomAt(x, y, 2.5, true);
     return;
   }
-  const zone = x < R.W * 0.28 ? -1 : x > R.W * 0.72 ? 1 : 0;
-  if (zone && R.z <= 1.05 && $('endCard').classList.contains('hidden')) { turn(zone); hideUi(); return; }
+  const zone = x < R.W * 0.3 ? -1 : x > R.W * 0.7 ? 1 : 0;
+  if (zone && (R.mode === 'case' || R.z <= 1.05) && $('endCard').classList.contains('hidden')) { next(zone); hideUi(); return; }
   tapTimer = setTimeout(() => {
     if (!$('endCard').classList.contains('hidden')) return;
     reader.classList.toggle('ui-off');
@@ -811,31 +926,33 @@ stage.addEventListener('wheel', (e) => {
   if (!R.doc) return;
   e.preventDefault();
   if (e.ctrlKey) return zoomAt(e.clientX, e.clientY, R.z * Math.exp(-e.deltaY / 100), false);
-  if (pannable()) { R.x -= e.deltaX; R.y -= e.deltaY; clampXY(); applyXf(false); return; }
-  if (Math.abs(e.deltaY) > 30 || Math.abs(e.deltaX) > 30) { clearTimeout(stage._w); stage._w = setTimeout(() => turn(e.deltaY + e.deltaX > 0 ? 1 : -1), 40); }
+  if (pannable() && !caseOn()) { R.x -= e.deltaX; R.y -= e.deltaY; clampXY(); applyXf(false); return; }
+  if (Math.abs(e.deltaY) > 30 || Math.abs(e.deltaX) > 30) { clearTimeout(stage._w); stage._w = setTimeout(() => next(e.deltaY + e.deltaX > 0 ? 1 : -1), 40); }
 }, { passive: false });
 document.addEventListener('keydown', (e) => {
   if (reader.classList.contains('hidden')) return;
-  if (e.key === 'ArrowRight' || e.key === ' ') turn(1);
-  else if (e.key === 'ArrowLeft') turn(-1);
+  if (e.key === 'ArrowRight' || e.key === ' ') next(1);
+  else if (e.key === 'ArrowLeft') next(-1);
   else if (e.key === 'Escape') closeReader();
 });
 document.addEventListener('gesturestart', (e) => e.preventDefault()); // bloque le zoom natif iOS
 window.addEventListener('resize', () => {
   if (!R.doc || reader.classList.contains('hidden')) return;
   clearTimeout(window._rz);
-  window._rz = setTimeout(() => showPage(R.i), 150);
+  window._rz = setTimeout(() => { R.panels.clear(); showPage(R.i); }, 150);
 });
 
 $('slider').addEventListener('input', (e) => { $('pageNum').textContent = `${e.target.value} / ${R.doc?.num || 1}`; clearTimeout(R.uiTimer); });
-$('slider').addEventListener('change', (e) => { showPage(+e.target.value - 1); scheduleUiHide(); });
+$('slider').addEventListener('change', (e) => { R.pi = 0; R.free = false; showPage(+e.target.value - 1); scheduleUiHide(); });
 $('closeReader').onclick = () => closeReader();
 $('endClose').onclick = () => closeReader();
 $('nextAlbumBtn').onclick = () => { const n = nextAlbum(); if (n) openAlbum(n.id, { push: false }); };
 $('fitBtn').onclick = () => {
-  R.fit = curFit() === 'page' ? 'width' : 'page';
-  ls.set(fitKey(), R.fit);
-  toast(R.fit === 'width' ? 'Ajusté à la largeur' : 'Page entière');
+  const order = ['case', 'page', 'width'];
+  R.mode = order[(order.indexOf(R.mode) + 1) % 3];
+  ls.set('mode', R.mode);
+  R.free = false; R.pi = 0;
+  toast(MODES[R.mode]);
   R.cache.clear();
   showPage(R.i);
   scheduleUiHide();

@@ -132,3 +132,6 @@ details { margin-top: 12px; color: var(--mute); }
 summary { padding: 8px 0; }
 .adv { display: block; font-size: 13px; margin-top: 8px; }
 .adv input { display: block; width: 100%; margin-top: 4px; padding: 10px; border-radius: 10px; border: 1px solid #333; background: var(--bg); color: var(--txt); font-size: 14px; -webkit-user-select: text; user-select: text; }
+
+/* Case par case : tout ce qui est hors de la case est assombri */
+.mask { position: absolute; pointer-events: none; border-radius: 3px; box-shadow: 0 0 0 200vmax rgba(0,0,0,.94); z-index: 2; }

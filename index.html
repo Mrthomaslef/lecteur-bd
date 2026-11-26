@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/icon-180.png">
-  <link rel="stylesheet" href="styles.css?v=2">
+  <link rel="stylesheet" href="styles.css?v=3">
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 <body>
@@ -61,7 +61,7 @@
 
   <!-- ======== LECTEUR ======== -->
   <div id="reader" class="screen reader hidden">
-    <div id="stage" class="stage"><div id="track" class="track"></div></div>
+    <div id="stage" class="stage"><div id="track" class="track"></div><div id="mask" class="mask hidden"></div></div>
     <div id="loader" class="loader hidden">
       <div class="ring"></div>
       <p id="loaderTxt">Chargement…</p>
@@ -72,13 +72,13 @@
         <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
       </button>
       <div class="r-title"><b id="rTitle"></b><span id="rSub"></span></div>
-      <button id="fitBtn" class="icon-btn" aria-label="Ajustement">
+      <button id="fitBtn" class="icon-btn" aria-label="Mode de lecture">
         <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>
       </button>
     </div>
     <div id="rBottom" class="r-bottom">
       <input id="slider" type="range" min="1" max="1" value="1">
-      <div class="r-row"><span id="pageNum">1 / 1</span><span id="fitLabel">Page entière</span></div>
+      <div class="r-row"><span id="pageNum">1 / 1</span><span id="fitLabel">Case par case</span></div>
     </div>
     <div id="endCard" class="end-card hidden">
       <p>Fin de l'album 🎉</p>
@@ -110,6 +110,6 @@
   </div>
   <input id="fileInput" type="file" accept=".pdf,.cbz,application/pdf,application/zip,application/x-cbz" hidden>
 
-  <script type="module" src="app.js?v=2"></script>
+  <script type="module" src="app.js?v=3"></script>
 </body>
 </html>
