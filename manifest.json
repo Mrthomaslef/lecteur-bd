@@ -1,0 +1,16 @@
+{
+  "name": "Lecteur BD",
+  "short_name": "BD",
+  "description": "Lire mes BD du Google Drive sur le téléphone",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#111015",
+  "theme_color": "#111015",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "assets/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
