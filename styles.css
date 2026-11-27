@@ -13,7 +13,7 @@
 html, body {
   margin: 0; height: 100%; background: var(--bg); color: var(--txt);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif;
-  overflow-x: hidden; touch-action: manipulation; overscroll-behavior-y: contain;
+  overflow-x: hidden; touch-action: manipulation;
   -webkit-user-select: none; user-select: none;
 }
 button { font: inherit; color: inherit; border: 0; background: none; cursor: pointer; touch-action: manipulation; }
@@ -21,7 +21,9 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .hidden { display: none !important; }
 
 /* ---------- Bibliothèque ---------- */
-.screen { position: fixed; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; overscroll-behavior-y: contain; }
+.screen { position: fixed; inset: 0; overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
+/* Anti-rebond seulement au tactile : le scroll trackpad du Mac reste libre */
+@media (hover: none) and (pointer: coarse) { html, body, .screen { overscroll-behavior-y: contain; } }
 .topbar {
   position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 6px;
   padding: calc(var(--safe-t) + 8px) 12px 8px; background: rgba(17,16,21,.86);
@@ -81,7 +83,7 @@ main { padding: 0 16px calc(var(--safe-b) + 32px); max-width: 1100px; margin: 0 
 
 /* Pull to refresh */
 .ptr { position: fixed; top: calc(var(--safe-t) + 6px); left: 50%; width: 36px; height: 36px; margin-left: -18px; border-radius: 50%; background: var(--card2); display: grid; place-items: center; z-index: 30; transform: translateY(-80px); opacity: 0; box-shadow: 0 4px 12px rgba(0,0,0,.4); }
-.ptr-spin { width: 18px; height: 18px; border: 2.5px solid var(--accent); border-top-color: transparent; border-radius: 50%; }
+.ptr-spin { width: 20px; height: 20px; color: var(--accent); stroke-width: 2.5; }
 .ptr.spin .ptr-spin { animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
